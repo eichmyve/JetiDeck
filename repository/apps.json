@@ -9,8 +9,8 @@
             "files": [
                 {
                     "destination": "Apps/XCFLIGHT.lc",
-                    "hash": "8cb24a25dfaccc1448e132c2c4ab7cb98302b230",
-                    "size": 19338,
+                    "hash": "60f2fba4a518b1e014aa01d9829167b9d96ea063",
+                    "size": 19763,
                     "url": "https://eichmyve.github.io/JetiDeck/lua/flug/XCFLIGHT.lc"
                 }
             ],
@@ -33,8 +33,8 @@
                 "en": "XC-Flight"
             },
             "previewIcon": "https://eichmyve.github.io/JetiDeck/repository/xcflight.png",
-            "releaseDate": "Mi Nov 25 00:00:00 2026",
-            "version": "2.10.0"
+            "releaseDate": "Do Dez 24 00:00:00 2026",
+            "version": "2.11.1"
         },
         {
             "author": "JetiDeck",

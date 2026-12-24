@@ -42,8 +42,12 @@
    R3  waehrend der Einflugzeit ENL unter 30 % (< 300 bei Skala 0..1000)
    R4  mind. 10 s ununterbrochenes Sinken: geglaettete Hoehe darf nicht ueber den tiefsten
        Wert der Einflugzeit steigen (Toleranz gegen Sensorrauschen, Standard 0,3 m)
+   R4a laufend sinken (ab 2.11.0): Sekundenmittel der ungeglaetteten Hoehe, jedes muss tiefer
+       sein als das zwei Sekunden davor. Ohne Glaettung, weil die geglaettete Hoehe nachlaeuft
+       und nach einem Sinkflug auch im Waagrechtflug noch faellt.
    R4b am Ende der Einflugzeit tiefer als zu Beginn ("auch sehr minimal"; Mindest-Sinken
-       einstellbar, Standard 0), sonst kein Start: Alarm "kein Sinken", Einflugzeit neu
+       einstellbar, Standard 0), Vergleich erstes/letztes Sekundenmittel
+       R4a/R4b verletzt: Alarm "kein Sinken", Einflugzeit neu
 
   Wertungsflug (ab 2.8.0, Reglement B.3.1, 1.2, 2.2.1, 2.3):
    W1  Hoehe ueber Vorwarnhoehe (700 m) -> Hoehen-Alarm alle 5 s; ueber 750 m -> UNGUELTIG,
@@ -67,6 +71,7 @@ local ENL_DELAY    = 1000    -- ms: im Flug muss ENL so lange ueber der Schwelle
 local ALARM_REPEAT = 5000    -- ms: Mindestabstand gleicher Alarme
 local MIN_ENTRY    = 10      -- s: Regel R4
 local ALT_TAU      = 500     -- ms: Glaettung der Hoehe (gegen Sensorrauschen)
+local SINK_EPS     = 0.02    -- m: so viel tiefer als 2 s zuvor muss es mindestens sein (Rundung)
 local MOTOR_VZ     = 1.0     -- m/s: Steigen, das zusammen mit ENL als Motor zaehlt (2.2.1.1)
 local MOTOR_SEC    = 8       -- s: so lange muss gestiegen werden (> 8 s)
 local MOTOR_ENL_PRE = 5000   -- ms: ENL darf bis so lange vor der Steigphase gewesen sein
@@ -135,7 +140,10 @@ local nextGps = 0
 local lastKm = 0
 local nextAvg = 0        -- ms: naechste Ø-Ansage
 local refAlt              -- tiefste Hoehe der Einflugzeit
-local entryAlt            -- Hoehe zu Beginn der Einflugzeit (fuer Mindest-Sinken)
+-- Sinkpruefung R4a/R4b: Sekundenmittel der rohen Hoehe, relativ zu skBase
+local skBase              -- erste Hoehe der Einflugzeit (nil = noch keine)
+local skSec, skSum, skN = 0, 0, 0   -- laufende Sekunde, Summe, Anzahl Werte
+local skFirst, skA, skB   -- erstes, vorletztes und letztes fertiges Sekundenmittel
 local lastSec = -1
 local enlNext             -- ms: naechster ENL-Alarm im Flug (nil = ENL unter Schwelle)
 local alarmNext = {}      -- ms je Alarmart: Mindestabstand
@@ -247,7 +255,7 @@ end
 
 local function startEntry(now)
   state, tStart, dist, refAlt, lastSec, enlNext = ENTRY, now, 0, nil, -1, nil
-  entryAlt = nil
+  skBase, skSec, skSum, skN, skFirst, skA, skB = nil, 0, 0, 0, nil, nil, nil
 end
 
 -- Verstoss: Alarm, Grund merken, Einflugzeit neu
@@ -312,6 +320,24 @@ local function checkMotor(now)
   end
 end
 
+-- R4a: rohe Hoehe a in Sekundenmittel aufnehmen; false = sinkt nicht mehr
+local function sinking(now, a)
+  if not skBase then skBase = a end
+  local sec = math.floor((now - tStart) / 1000)
+  local ok = true
+  if sec ~= skSec then
+    if skN > 0 then
+      local m = skSum / skN
+      if skA and skA - m < SINK_EPS then ok = false end        -- Vergleich mit 2 s zuvor
+      if not skFirst then skFirst = m end
+      skA, skB = skB, m
+    end
+    skSec, skSum, skN = sec, 0, 0
+  end
+  skSum, skN = skSum + (a - skBase), skN + 1
+  return ok
+end
+
 -- Regeln R1-R4 waehrend der Einflugzeit; true = Verstoss (Einflugzeit neu gestartet)
 local function checkRules(now)
   local e = readSensor(sEnl)
@@ -321,14 +347,16 @@ local function checkRules(now)
   if not sAlt then return false end
   local a = readSensor(sAlt)
   if not a then violation("alt", aAlt, L.vNoAlt, now, nil); return true end
-  local g = altS or a                                          -- geglaettet fuer R4/R4b
-  if not entryAlt then entryAlt = g end                         -- Bezug fuer R4b
+  local g = altS or a                                          -- geglaettet fuer R4
   if a < minAlt then violation("alt", aAlt, L.vLow, now, g); return true end   -- R1 (roh)
   if a >= maxAlt then violation("alt", aAlt, L.vHigh, now, g); return true end -- R2 (roh)
   if not refAlt or g < refAlt then
     refAlt = g                                                 -- tiefster Punkt
   elseif g > refAlt + climbThr then                            -- R4
     violation("climb", aClimb, L.vClimb, now, g); return true
+  end
+  if not sinking(now, a) then                                  -- R4a (roh)
+    violation("climb", aClimb, L.vNoSink, now, g); return true
   end
   return false
 end
@@ -344,9 +372,8 @@ local function tickEntry(now)
   if now - tStart >= entryTime * 1000 then
     -- R4b: am Ende tiefer als zu Beginn (mehr als minSink, Standard 0 = "auch sehr minimal")
     if sAlt then
-      local g = altS
-      if not g or not entryAlt or entryAlt - g <= minSink then
-        violation("climb", aClimb, L.vNoSink, now, g)
+      if not skFirst or skFirst - skB <= minSink then
+        violation("climb", aClimb, L.vNoSink, now, altS)
         return
       end
     end
@@ -459,7 +486,7 @@ local function loop()
       local alt = sAlt and readSensor(sAlt)
       if sAlt and not alt then alarm("alt", aAlt, now); lastViol, lastViolT = L.vNoAlt, now
       elseif alt and alt >= maxAlt then alarm("alt", aAlt, now); lastViol, lastViolT = L.vHigh, now
-      else lastViol = nil; startEntry(now); refAlt = alt end
+      else lastViol = nil; startEntry(now); refAlt = altS end   -- geglaettet wie in R4 (2.11.1)
     end
   elseif state == ENTRY then tickEntry(now)
   else tickFlight(now) end
@@ -721,4 +748,4 @@ local function destroy()
 end
 
 return { init = init, loop = loop, destroy = destroy,
-         author = "JetiDeck (nach LeonAir RC)", version = "2.10.0", name = appName }
+         author = "JetiDeck (nach LeonAir RC)", version = "2.11.1", name = appName }

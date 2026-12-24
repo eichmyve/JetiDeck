@@ -12,7 +12,8 @@
 <ul>
 <li><b>Ready:</b> turn on the start switch while the model is below the maximum altitude (400 m).</li>
 <li><b>Entry time (10 s):</b> at least 5 m above ground, below 400 m, ENL below the limit (300 = 30 %)
-and continuous sinking. A violation triggers an alarm and the entry time restarts.</li>
+and continuous sinking. Every second the app compares the altitude with the altitude two seconds
+earlier; sinking only at first and then flying level does not start the flight. A violation triggers an alarm and the entry time restarts.</li>
 <li><b>Scoring flight:</b> GPS distance, average speed and flight time. Time classes at 30 min, 1 h, 2 h, 3 h.</li>
 <li><b>Reset switch:</b> ends the measurement, back to "Ready".</li>
 </ul>

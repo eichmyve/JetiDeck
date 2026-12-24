@@ -206,6 +206,22 @@ ist die Simulation aus, das Modul wird dann nicht geladen. Auf DC/DS-16/14 (50-k
 Lua-Umgebung) läuft XC-Flight nicht. Einsparmöglichkeiten: als gestripte .lc laden, nur eine Sprache
 behalten, Simulator-Anbindung in eine Testfassung auslagern.
 
+### 2.11.1: Falscher Alarm „Steigen“ beim Startschalter (2026-12-23)
+Beim Startschalter wurde der tiefste Punkt auf die rohe Höhe gesetzt, R4 vergleicht aber die geglättete. Ab rund 0,6 m/s
+Sinken lag diese mehr als die Steig-Toleranz (0,3 m) darüber: sofort Alarm, Einflugzeit neu. Jetzt gilt für beide die
+geglättete Höhe. Am PC bis 5 m/s Sinken ohne Fehlalarm, nicht im Emulator und nicht am Sender geprüft. Flug-.lc: 19763 B.
+
+### 2.11.0: Sinken laufend prüfen (2026-12-23)
+Lücke bis 2.10.0: Die geglättete Höhe läuft der echten nach. Nach einem Sinkflug fiel sie auch im Waagrechtflug
+noch, und R4b verglich nur Anfang und Ende. Wer vor dem Startschalter oder nur in der ersten Sekunde sank und dann
+waagrecht flog, bekam einen gültigen Start.
+Neu (R4a): Sekundenmittel der **ungeglätteten** Höhe, jedes muss mind. 0,02 m tiefer sein als das zwei Sekunden davor,
+sonst Alarm „kein Sinken“ und Einflugzeit neu. R4b vergleicht erstes und letztes Sekundenmittel mit Mindest-Sinken.
+Geprüft am PC (Lua 5.3 mit nachgebauter Jeti-API), nicht im Emulator und nicht am Sender.
+Grenze: Bei einem Sensor mit nur 1 m Auflösung startet schwaches Sinken (0,3 m/s) nicht mehr.
+Flug-.lc: 19757 B, am PC aus string.dump ins Jeti-Format umgewandelt. Das Verfahren erzeugt die mit LCDUMP gebauten
+.lc von XC-Flight 2.10.0, VSGL2, CH_Glide, TabSig und FPhase bytegleich.
+
 ### 2.10.0: Werte für die Brille (2026-11-25)
 XC-Flight legt alle 0,5 s sechs fertige Anzeigewerte in `package.loaded["xcshare"]` (alle Apps teilen
 eine Lua-Umgebung, im Emulator geprüft). VSGL2 0.3 zeigt sie als Seite „XC-Flight 1“ (Strecke, Ø alle 2 s,
