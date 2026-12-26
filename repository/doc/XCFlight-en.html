@@ -10,7 +10,7 @@
 
 <h2>Sequence</h2>
 <ul>
-<li><b>Ready:</b> turn on the start switch while the model is below the maximum altitude (400 m).</li>
+<li><b>Ready:</b> turn on the start switch while the model is below the maximum altitude (400 m). If it is higher, the app reports “too high”. Leave the switch on and the entry time starts by itself below 400 m.</li>
 <li><b>Entry time (10 s):</b> at least 5 m above ground, below 400 m, ENL below the limit (300 = 30 %)
 and continuous sinking. Every second the app compares the altitude with the altitude two seconds
 earlier; sinking only at first and then flying level does not start the flight. A violation triggers an alarm and the entry time restarts.</li>
@@ -22,6 +22,8 @@ earlier; sinking only at first and then flying level does not start the flight. 
 <ul>
 <li><b>above 700 m</b> (warning altitude): altitude alarm every 5 s</li>
 <li><b>above 750 m:</b> INVALID, values frozen</li>
+<li><b>landing:</b> when the model has been at rest for 60 s, the flight ends. Time and distance count up to the moment it came to rest (one long beep, display “Landed”).</li>
+<li><b>GPS missing for more than 5 s:</b> two low beeps and a note in the status line</li>
 <li><b>motor on before 30 min</b> (ENL above limit and climb over 1 m/s for more than 8 s): INVALID</li>
 <li><b>motor on after 30 min:</b> scored up to the last time class reached</li>
 <li><b>distance below 5 km:</b> grey with "&lt; 5 km"; three beeps at 5 km</li>
@@ -30,8 +32,9 @@ earlier; sinking only at first and then flying level does not start the flight. 
 <h2>Settings</h2>
 <ul>
 <li><b>Sensors:</b> ENL, altitude (relative to launch site), GPS latitude and longitude</li>
-<li><b>Switches:</b> start, reset</li>
-<li><b>Audio and alarms:</b> announce average speed every 10 s (0 = off), audio files for ENL, climb,
+<li><b>Switches:</b> start, reset, announce average speed (optional). With this switch assigned, the speed is announced
+when you turn it on and then every 10 s while it stays on. Without it, the announcement is automatic.</li>
+<li><b>Audio and alarms:</b> announce average speed every 10 s (0 = off; with switch: once each time it is turned on), audio files for ENL, climb,
 altitude alarm and start (without file: fallback beeps), start countdown (off/voice/beep)</li>
 <li><b>Start rules:</b> entry time 10 s, minimum altitude 5 m, maximum altitude 400 m, ENL limit 300,
 minimum sink 0.0 m, climb tolerance 0.3 m</li>

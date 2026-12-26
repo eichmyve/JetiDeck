@@ -27,6 +27,7 @@
       Ab 2.7.0 ENL-Balken am rechten Rand (gruen < Grenze, rot >= Grenze, Strich = Grenze).
   14. Ø-Geschwindigkeit ohne Schalter: automatische Ansage im Raster ab Flugbeginn
       (Parameter "Ansage Ø Geschw. alle", Standard 10 s, 0 = aus).
+       Ab 2.12.0 wahlweise mit Schalter: Ansage beim Einschalten und im Raster, solange er EIN ist.
 
   Zwei Fassungen (ab 2.9.0): diese Datei = Testfassung mit Log-Simulation. Die Flugfassung
   fuer den Sender erzeugt tools/build_flight.py nach lua/flug/XCFLIGHT.lua: Zeilen mit
@@ -58,8 +59,13 @@
        erreichte Zeitstufe zurueck, Werte eingefroren; kein neuer Start (Multistart verboten)
    W4  Zeitwertungen: Strecke bei 30 min, 1 h, 2 h, 3 h gemerkt, angezeigt und angesagt
    W5  Wertung erst ab 5 km gueltig: darunter Strecke grau mit "< 5 km", bei 5 km Signal
+   W6  Landung (ab 2.11.2, Reglement 2.3): Modell 60 s im Umkreis von 15 m und hoechstens 2 m
+       Hoehenunterschied -> Flugende, Zeit und Strecke vom Beginn des Stillstands. Braucht GPS und Hoehe.
+  Ausreisser (ab 2.11.2): GPS-Spruenge schneller als 120 m/s und Position 0/0 zaehlen nicht;
+  ein Hoehensprung schneller als 60 m/s zaehlt erst, wenn er 3 s anhaelt.
   Verstoss waehrend der Einflugzeit -> Alarm (max. alle 5 s je Art) und Einflugzeit beginnt neu.
-  Startschalter bei >= 400 m oder ohne gueltige Hoehe -> Alarm, kein Start.
+  Startschalter bei >= 400 m -> Alarm; bleibt er EIN, beginnt die Einflugzeit unter 400 m von selbst
+  (ab 2.11.3). Startschalter ohne gueltige Hoehe -> Alarm, kein Start.
   Ohne zugewiesenen Hoehensensor werden R1/R2/R4 nicht geprueft (Hinweis in der Anzeige).
 --]]
 
@@ -74,9 +80,17 @@ local ALT_TAU      = 500     -- ms: Glaettung der Hoehe (gegen Sensorrauschen)
 local SINK_EPS     = 0.02    -- m: so viel tiefer als 2 s zuvor muss es mindestens sein (Rundung)
 local MOTOR_VZ     = 1.0     -- m/s: Steigen, das zusammen mit ENL als Motor zaehlt (2.2.1.1)
 local MOTOR_SEC    = 8       -- s: so lange muss gestiegen werden (> 8 s)
+local ALT_STALE    = 3000    -- ms: so lange gilt ein Hoehensprung noch als Ausreisser
 local MOTOR_ENL_PRE = 5000   -- ms: ENL darf bis so lange vor der Steigphase gewesen sein
 local GLIDE_MIN    = 30 * 60 -- s: Motor vor dieser Segelflugzeit = ungueltig (2.2.1.3)
 local MIN_DIST     = 5000    -- m: Wertungsflug erst ab 5 km (1.2, 2.3)
+local GPS_VMAX     = 120     -- m/s: schnellere GPS-Spruenge sind Ausreisser
+local GPS_RESYNC   = 5       -- so viele zusammenpassende Punkte abseits = neuer Bezugspunkt
+local GPS_LOST     = 5000    -- ms ohne Position bis zum Hinweis
+local ALT_VMAX     = 60      -- m/s: schnellere Hoehenspruenge sind Ausreisser
+local REST_MS      = 60000   -- ms Stillstand = gelandet
+local REST_R       = 15      -- m: Umkreis fuer Stillstand
+local REST_DH      = 2       -- m: hoechster Hoehenunterschied im Stillstand
 local CLASSES      = { 30, 60, 120, 180 }  -- min: Zeitwertungen (1.2)
 local IDLE, ENTRY, FLIGHT = 0, 1, 2
 
@@ -85,7 +99,7 @@ local IDLE, ENTRY, FLIGHT = 0, 1, 2
 local T = {
   de = { sensors = "Sensoren", enl = "ENL Sensor", alt = "Höhe Sensor",
          lat = "GPS Breitengrad", lon = "GPS Längengrad", switches = "Schalter",
-         start = "Start Schalter", reset = "Reset Schalter", avg = "Ansage Ø Geschw. alle",
+         start = "Start Schalter", reset = "Reset Schalter", avgSw = "Ansage Ø Geschw. Schalter", avg = "Ansage Ø Geschw. alle",
          audio = "Audio und Alarme", aEnl = "ENL Alarm", aClimb = "Steigen Alarm", aAlt = "Höhen Alarm",
          aStart = "Start Sound", cd = "Start Countdown", cdModes = { "Aus", "Stimme", "Beep" },
          params = "Weitere Parameter", entry = "Einflugzeit", climbThr = "Steig-Toleranz (Rauschen)",
@@ -93,10 +107,11 @@ local T = {
          rules = "Startregeln", minAlt = "Mindesthöhe", maxAlt = "Höchsthöhe",
          noAlt = "kein Höhensensor: Regeln 1/2/4 aus",
          vLow = "zu tief", vHigh = "zu hoch", vEnl = "ENL", vClimb = "Steigen", vNoAlt = "keine Höhe",
-         minSink = "Mindest-Sinken", vNoSink = "kein Sinken",
+         minSink = "Mindest-Sinken", vNoSink = "kein Sinken", vWait = "Start unter",
          flight = "Wertungsflug", warnAlt = "Vorwarnhöhe", maxScore = "Max. Wertungshöhe",
          vWarn = "Höhe", inv750 = "UNGÜLTIG: über", invMotor = "UNGÜLTIG: Motor vor 30 min",
          motorBack = "Motor: Wertung bis", lt5 = "< 5 km",
+         invDist = "UNGÜLTIG: unter 5 km", landed = "Gelandet", noGps = "kein GPS-Sensor", gpsLost = "GPS fehlt",
          locked = "Messung läuft – Einstellungen gesperrt.", lockHint = "Reset-Schalter beendet die Messung.",
          dist = "Strecke", speed = "Ø Geschw.", altitude = "Höhe", time = "Zeit",
          sIdle = "Bereit", sEntry = "Einflugzeit", sFlight = "Flug",
@@ -106,7 +121,7 @@ local T = {
        },
   en = { sensors = "Sensors", enl = "ENL Sensor", alt = "Altitude Sensor",
          lat = "GPS Latitude", lon = "GPS Longitude", switches = "Switches",
-         start = "Start Switch", reset = "Reset Switch", avg = "Announce Ø speed every",
+         start = "Start Switch", reset = "Reset Switch", avgSw = "Announce Ø speed switch", avg = "Announce Ø speed every",
          audio = "Audio and Alarms", aEnl = "ENL Alarm", aClimb = "Climb Alarm", aAlt = "Altitude Alarm",
          aStart = "Start Sound", cd = "Start countdown", cdModes = { "Off", "Voice", "Beep" },
          params = "Other Parameters", entry = "Entry time", climbThr = "Climb tolerance (noise)",
@@ -114,10 +129,11 @@ local T = {
          rules = "Start rules", minAlt = "Minimum altitude", maxAlt = "Maximum altitude",
          noAlt = "no altitude sensor: rules 1/2/4 off",
          vLow = "too low", vHigh = "too high", vEnl = "ENL", vClimb = "climb", vNoAlt = "no altitude",
-         minSink = "Minimum sink", vNoSink = "no sink",
+         minSink = "Minimum sink", vNoSink = "no sink", vWait = "starts below",
          flight = "Scoring flight", warnAlt = "Warning altitude", maxScore = "Max. scoring altitude",
          vWarn = "altitude", inv750 = "INVALID: above", invMotor = "INVALID: motor before 30 min",
          motorBack = "Motor: scored up to", lt5 = "< 5 km",
+         invDist = "INVALID: below 5 km", landed = "Landed", noGps = "no GPS sensor", gpsLost = "GPS lost",
          locked = "Measurement running – settings locked.", lockHint = "Reset switch ends the measurement.",
          dist = "Distance", speed = "Ø Speed", altitude = "Altitude", time = "Time",
          sIdle = "Ready", sEntry = "Entry", sFlight = "Flight",
@@ -132,6 +148,7 @@ local L
 -- Einstellungen
 local sEnl, sAlt, sLat, sLon            -- { id = , param = } oder nil
 local swStart, swReset
+local swAvg               -- Schalter fuer die Ø-Ansage (nil = automatisch)
 local avgEvery            -- s: Raster der Ø-Ansage (0 = aus)
 local aEnl, aClimb, aStart, aAlt
 local cdMode, entryTime, climbThr, enlThr, kmFrom, minAlt, maxAlt, minSink  -- climbThr/minSink in m
@@ -152,19 +169,26 @@ local skSec, skSum, skN = 0, 0, 0   -- laufende Sekunde, Summe, Anzahl Werte
 local skFirst, skA, skB   -- erstes, vorletztes und letztes fertiges Sekundenmittel
 local lastSec = -1
 local enlNext             -- ms: naechster ENL-Alarm im Flug (nil = ENL unter Schwelle)
+local armed               -- Startschalter EIN ueber der Hoechsthoehe: wartet auf darunter
 local alarmNext = {}      -- ms je Alarmart: Mindestabstand
 local lastViol, lastViolT = nil, 0   -- letzter Regelverstoss (fuer die Anzeige)
 local prev = {}           -- vorige Schalterzustaende
 local lcdW = 320           -- Breite des Anzeigefensters (fuer Zentrierung)
 local altS, altT          -- geglaettete Hoehe [m] und Zeitpunkt der letzten Glaettung
 local result              -- nil = Wertung laeuft; sonst Text des Endzustands (eingefroren)
-local resultOk            -- Endzustand mit Wertung (Motor nach 30 min) statt ungueltig
+local resultOk            -- Endzustand mit Wertung (Motor oder Landung nach 30 min) statt ungueltig
 local frozenDist, frozenEl -- eingefrorene Strecke [m] und Flugzeit [s]
 local classDist = {}      -- [Minuten] = Strecke [m] bei Erreichen der Zeitwertung
 local lastClass           -- zuletzt erreichte Zeitwertung [min]
 local valid5              -- 5 km erreicht
 local altPrevSec          -- geglaettete Hoehe vor 1 s (fuer Steigrate)
 local climbSec, climbStartT = 0, 0   -- Sekunden mit Steigen > 1 m/s am Stueck, Beginn
+local altOk, altOkT       -- letzter glaubhafter Hoehenwert und Zeitpunkt seiner Aenderung
+local altBadT             -- seit wann die Hoehe unglaubhaft ist (nil = glaubhaft)
+local lastPtT, gpsSeenT = 0, 0       -- Zeitpunkt von lastPt bzw. der letzten GPS-Position
+local gpsWarned           -- Ton fuer den laufenden GPS-Ausfall schon gespielt
+local candPt, candN = nil, 0         -- Punkt abseits und Anzahl zusammenpassender Punkte
+local restPt, restT, restDist, restMin, restMax   -- moeglicher Stillstand (W6)
 local enlLastT            -- Zeitpunkt der letzten ENL ueber der Grenze
 local simOn = false       -- Log-Simulation aktiv --@sim
 local sim                 -- Modul xcsim (nur geladen, wenn simOn) --@sim
@@ -194,7 +218,11 @@ end
 local function getPos()
   if not (sLat and sLon) then return nil end
   if sim then return sim.point(sLat, sLon) end --@sim
-  return gps.getPosition(tonumber(sLat.id), sLat.param, sLon.param)
+  local v = system.getSensorValueByID(tonumber(sLat.id), sLat.param)
+  if v and v.valid == false then return nil end                -- veraltet
+  local p = gps.getPosition(tonumber(sLat.id), sLat.param, sLon.param)
+  if p and gps.getDistance(p, gps.newPoint(0, 0)) < 1000 then return nil end   -- 0/0 = kein Empfang
+  return p
 end
 
 -- Parametername; im Sim-Modus mit Praefix "s_" (Sim-Sensoren getrennt gespeichert)
@@ -229,7 +257,8 @@ local function setSim(on, now)
 end
 --@sim}
 
--- Audiodatei abspielen; ohne gewaehlte Datei ersatzweise Piep (Anzahl, Frequenz Hz, Dauer ms)
+-- Achtung: system.playBeep(n, ...) piepst n + 1 mal (n = Wiederholungen nach dem ersten Piep)
+-- Audiodatei abspielen; ohne gewaehlte Datei ersatzweise Piep (Wiederholungen, Frequenz Hz, Dauer ms)
 local function playOrBeep(file, n, freq, ms)
   if file and file ~= "" then system.playFile(file, AUDIO_IMMEDIATE) else system.playBeep(n, freq, ms) end
 end
@@ -238,7 +267,7 @@ end
 local function alarm(kind, file, now)
   if alarmNext[kind] and now < alarmNext[kind] then return end
   alarmNext[kind] = now + ALARM_REPEAT
-  playOrBeep(file, 1, 880, 300)
+  playOrBeep(file, 0, 880, 300)
 end
 
 -- aktuellen Schalterstand merken, ohne Flanke auszuloesen (z. B. nach Neuzuweisung im Menue)
@@ -281,11 +310,11 @@ end
 -- Ablauf
 local function reset()
   state, dist, lastPt, refAlt, enlNext, lastSec, lastKm = IDLE, 0, nil, nil, nil, -1, 0
-  lastViol, result, frozenDist, frozenEl = nil, nil, nil, nil
+  lastViol, result, frozenDist, frozenEl, armed = nil, nil, nil, nil, nil
 end
 
 local function startEntry(now)
-  state, tStart, dist, refAlt, lastSec, enlNext = ENTRY, now, 0, nil, -1, nil
+  state, tStart, dist, refAlt, lastSec, enlNext, armed = ENTRY, now, 0, nil, -1, nil, nil
   skBase, skSec, skSum, skN, skFirst, skA, skB = nil, 0, 0, 0, nil, nil, nil
 end
 
@@ -301,9 +330,11 @@ local function startFlight(now)
   state, tStart, dist, lastKm = FLIGHT, now, 0, 0
   result, frozenDist, frozenEl, classDist, lastClass, valid5 = nil, nil, nil, {}, nil, false
   altPrevSec, climbSec, enlLastT = altS, 0, nil
+  altOk, altOkT, altBadT = readSensor(sAlt), now, nil
+  restPt, candPt, candN, gpsWarned = nil, nil, 0, false
   nextAvg = now + (avgEvery or 0) * 1000
-  lastPt, nextGps = getPos(), now + 1000
-  playOrBeep(aStart, 2, 1500, 150)              -- Ersatzton: zwei kurze, hohe Pieps
+  lastPt, lastPtT, gpsSeenT, nextGps = getPos(), now, now, now + 1000
+  playOrBeep(aStart, 1, 1500, 150)              -- Ersatzton: zwei kurze, hohe Pieps
 end
 
 -- ENL im Flug: nur Hinweis (W2). Eine ENL-Spitze ohne Steigen ist erlaubt (Sturzflug),
@@ -313,20 +344,40 @@ local function checkEnlFlight(now)
   if v and v >= enlThr then
     enlLastT = now
     if not enlNext then enlNext = now + ENL_DELAY
-    elseif now >= enlNext then system.playBeep(1, 2000, 60); enlNext = now + ALARM_REPEAT end
+    elseif now >= enlNext then system.playBeep(0, 2000, 60); enlNext = now + ALARM_REPEAT end
   else
     enlNext = nil
   end
 end
 
--- Endzustand: Werte einfrieren, Alarm, Grund in der Statuszeile (bis Reset)
--- scored = true: Wertung bleibt (Motor nach 30 min), sonst ungueltig
+-- Endzustand: Werte einfrieren, Grund in der Statuszeile (bis Reset)
+-- scored = true: Wertung bleibt, sonst ungueltig; Zeitstufen nach el verfallen
 local function finish(text, now, d, el, scored)
   if result then return end
   result, frozenDist, frozenEl = text, d or dist, el or math.floor((now - tStart) / 1000)
   resultOk = scored or false
+  lastClass = nil
+  for _, m in ipairs(CLASSES) do
+    if m * 60 > frozenEl then classDist[m] = nil elseif classDist[m] then lastClass = m end
+  end
+end
+
+local function finishAlarm(now)
   alarmNext["result"] = nil
   alarm("result", aAlt, now)
+end
+
+-- Hoehe a glaubhaft? Ein ploetzlicher Sprung zaehlt erst nach ALT_STALE ms; sonst nil
+local function checkedAlt(now, a)
+  if not a then altBadT = nil; return nil end
+  if altOk and a ~= altOk
+     and math.abs(a - altOk) > 20 + ALT_VMAX * math.min(now - altOkT, ALT_STALE) / 1000 then
+    if not altBadT then altBadT = now end
+    if now - altBadT < ALT_STALE then return nil end
+  end
+  altBadT = nil
+  if a ~= altOk then altOk, altOkT = a, now end
+  return a
 end
 
 -- W2/W3: Motor an = Steigen > 1 m/s laenger als 8 s mit ENL > Grenze (ab 5 s vorher)
@@ -335,19 +386,58 @@ local function checkMotor(now)
   local vz = altPrevSec and (altS - altPrevSec) or 0      -- m pro Sekunde (1-s-Takt)
   altPrevSec = altS
   if vz > MOTOR_VZ then
-    if climbSec == 0 then climbStartT = now end
+    if climbSec == 0 then climbStartT = now - 1000 end    -- Steigen begann in der letzten Sekunde
     climbSec = climbSec + 1
   else
     climbSec = 0
   end
   if climbSec > MOTOR_SEC and enlLastT and enlLastT >= climbStartT - MOTOR_ENL_PRE then
-    local el = math.floor((climbStartT - tStart) / 1000)  -- reine Segelflugzeit bis Motor
-    if el < GLIDE_MIN or not lastClass then
+    local el = math.max(0, math.floor((climbStartT - tStart) / 1000))  -- reine Segelflugzeit bis Motor
+    local c
+    for _, m in ipairs(CLASSES) do if classDist[m] and m * 60 <= el then c = m end end
+    if el < GLIDE_MIN or not c then
       finish(L.invMotor, now, dist, el)
+    elseif classDist[c] < MIN_DIST then
+      finish(L.invDist, now, classDist[c], c * 60)
     else
-      finish(string.format("%s %s", L.motorBack, lastClass >= 60 and (lastClass // 60 .. " h") or (lastClass .. " min")),
-        now, classDist[lastClass], lastClass * 60, true)
+      finish(string.format("%s %s", L.motorBack, c >= 60 and (c // 60 .. " h") or (c .. " min")),
+        now, classDist[c], c * 60, true)
     end
+    finishAlarm(now)
+  end
+end
+
+-- GPS-Punkt p zur Strecke zaehlen; Ausreisser verwerfen
+local function addPoint(now, p)
+  local gap = now - gpsSeenT                                   -- Zeit ohne Position
+  gpsSeenT, gpsWarned = now, false
+  if not lastPt then lastPt, lastPtT = p, now; return end
+  local d = gps.getDistance(lastPt, p)
+  if d < GPS_MIN_STEP then candN = 0; return end
+  local t = math.max(gap, math.min(now - lastPtT, 1500)) / 1000
+  if d <= GPS_MIN_STEP + GPS_VMAX * t then
+    dist, lastPt, lastPtT, candN = dist + d, p, now, 0
+    return
+  end
+  -- abseits: erst nach mehreren zusammenpassenden Punkten neuer Bezug, Sprung zaehlt nicht
+  if candN > 0 and gps.getDistance(candPt, p) <= GPS_MIN_STEP + GPS_VMAX * gap / 1000 then candN = candN + 1
+  else candN = 1 end
+  candPt = p
+  if candN >= GPS_RESYNC then lastPt, lastPtT, candN = p, now, 0 end
+end
+
+-- W6: Stillstand = gelandet; Zeit und Strecke vom Beginn des Stillstands
+local function checkLanding(now, p, a)
+  if not (p and a) then restPt = nil; return end
+  if restPt then
+    restMin, restMax = math.min(restMin, a), math.max(restMax, a)
+    if gps.getDistance(restPt, p) > REST_R or restMax - restMin > REST_DH then restPt = nil end
+  end
+  if not restPt then restPt, restT, restDist, restMin, restMax = p, now, dist, a, a; return end
+  if now - restT >= REST_MS then
+    local el = math.floor((restT - tStart) / 1000)
+    finish(L.landed, now, restDist, el, restDist >= MIN_DIST and el >= GLIDE_MIN)
+    system.playBeep(0, 1500, 600)                              -- ein langer Piep
   end
 end
 
@@ -398,7 +488,7 @@ local function tickEntry(now)
   if remaining >= 1 and remaining <= 5 and remaining ~= lastSec then
     lastSec = remaining
     if cdMode == 2 then system.playNumber(remaining, 0)
-    elseif cdMode == 3 then system.playBeep(1, 4186, 200) end
+    elseif cdMode == 3 then system.playBeep(0, 4186, 200) end
   end
   if now - tStart >= entryTime * 1000 then
     -- R4b: am Ende tiefer als zu Beginn (mehr als minSink, Standard 0 = "auch sehr minimal")
@@ -413,33 +503,32 @@ local function tickEntry(now)
 end
 
 local function tickFlight(now)
-  -- W1: Hoehe im Wertungsflug (roh, ohne Toleranz - Reglement B.3.1)
-  local a = readSensor(sAlt)
-  if a and not result then
-    if a > maxScore then finish(string.format("%s %d m", L.inv750, maxScore), now)
+  if result then return end                                    -- eingefroren bis Reset
+  -- W1: Hoehe im Wertungsflug (roh, ohne Toleranz - Reglement B.3.1; nur Ausreisser ausgenommen)
+  local a = checkedAlt(now, readSensor(sAlt))
+  if a then
+    if a > maxScore then finish(string.format("%s %d m", L.inv750, maxScore), now); finishAlarm(now); return
     elseif a > warnAlt then alarm("warn", aAlt, now); lastViol, lastViolT = string.format("%s %d m", L.vWarn, math.floor(a)), now end
   end
-  if result then return end                                    -- eingefroren bis Reset
   checkEnlFlight(now)
   if now >= nextGps then
     nextGps = (now - nextGps > 1000) and now + 1000 or nextGps + 1000
     checkMotor(now)
     if result then return end
     local p = getPos()
+    checkLanding(now, p, a)
+    if result then return end
     if p then
-      if lastPt then
-        local d = gps.getDistance(lastPt, p)
-        if d >= GPS_MIN_STEP then dist = dist + d; lastPt = p end
-      else
-        lastPt = p
-      end
+      addPoint(now, p)
       local km = math.floor(dist / 1000)
       if km > lastKm then
         lastKm = km
         if km >= kmFrom then system.playNumber(km, 0, "km", "Distance") end
       end
       -- W5: 5 km erreicht -> Wertungsflug gueltig, drei hohe Pieps
-      if not valid5 and dist >= MIN_DIST then valid5 = true; system.playBeep(3, 1800, 100) end
+      if not valid5 and dist >= MIN_DIST then valid5 = true; system.playBeep(2, 1800, 100) end
+    elseif not gpsWarned and now - gpsSeenT >= GPS_LOST then
+      gpsWarned = true; system.playBeep(1, 600, 300)           -- GPS fehlt: zwei tiefe Pieps
     end
     -- W4: Zeitwertungen 30 min, 1 h, 2 h, 3 h
     local el = math.floor((now - tStart) / 1000)
@@ -450,8 +539,15 @@ local function tickFlight(now)
       end
     end
   end
-  -- Ø-Geschwindigkeit im festen Raster ab Flugbeginn (avgEvery s, 0 = aus)
-  if avgEvery > 0 and now >= nextAvg then
+end
+
+-- Ø-Geschwindigkeit ansagen. Ohne Schalter: Raster ab Flugbeginn alle avgEvery s (0 = aus).
+-- Mit Schalter (ab 2.12.0): sofort beim Einschalten, danach alle avgEvery s, solange er EIN ist
+-- (0 = nur einmal). Nach dem Flugende einmal je Einschalten.
+local function tickAvg(now, pressed)
+  if swAvg and pressed then nextAvg = now
+  elseif result or avgEvery <= 0 or (swAvg and not prev["a"]) then return end
+  if now >= nextAvg then
     nextAvg = nextAvg + avgEvery * 1000
     if nextAvg <= now then nextAvg = now + avgEvery * 1000 end
     local v = avgSpeed(now)
@@ -505,7 +601,7 @@ local primed = false
 
 local function loop()
   local now = system.getTimeCounter()
-  local s, r = edge(swStart, "s"), edge(swReset, "r")
+  local s, r, av = edge(swStart, "s"), edge(swReset, "r"), edge(swAvg, "a")
   -- erster Durchlauf: nur Schalterstand merken (Schalter schon EIN beim Laden = kein Start)
   if not primed then primed = true; return end
   if sim then sim.tick(now) end --@sim
@@ -518,11 +614,19 @@ local function loop()
       -- R2 schon beim Startschalter: Hoehe gueltig und unter der Hoechsthoehe
       local alt = sAlt and readSensor(sAlt)
       if sAlt and not alt then alarm("alt", aAlt, now); lastViol, lastViolT = L.vNoAlt, now
-      elseif alt and alt >= maxAlt then alarm("alt", aAlt, now); lastViol, lastViolT = L.vHigh, now
+      elseif alt and alt >= maxAlt then
+        alarm("alt", aAlt, now); armed = true
+        lastViol, lastViolT = string.format("%s, %s %d m", L.vHigh, L.vWait, maxAlt), now
       else lastViol = nil; startEntry(now); refAlt = altS end   -- geglaettet wie in R4 (2.11.1)
+    elseif armed then
+      -- Schalter noch EIN: warten, bis die Hoehe unter der Hoechsthoehe liegt
+      local alt = readSensor(sAlt)
+      if not prev["s"] then armed, lastViol = nil, nil
+      elseif alt and alt < maxAlt then lastViol = nil; startEntry(now); refAlt = altS
+      else lastViolT = now end                                 -- Hinweis stehen lassen
     end
   elseif state == ENTRY then tickEntry(now)
-  else tickFlight(now) end
+  else tickFlight(now); tickAvg(now, av) end
   publish(now)
 end
 
@@ -584,6 +688,8 @@ end
 
 local function statusLine(now)
   local st = state == IDLE and L.sIdle or (state == ENTRY and L.sEntry or L.sFlight)
+  if not (sLat and sLon) then st = st .. "  ! " .. L.noGps
+  elseif state == FLIGHT and not result and now - gpsSeenT >= GPS_LOST then st = st .. "  ! " .. L.gpsLost end
   if not sAlt then st = st .. "  (" .. L.noAlt .. ")"
   elseif result then st = st .. "  ! " .. result
   elseif lastViol and now - lastViolT < 10000 then st = st .. "  ! " .. lastViol end
@@ -730,6 +836,7 @@ local function initForm()
   header(L.switches)
   switchRow(L.start, swStart, "swStart", "s", function(x) swStart = x end)
   switchRow(L.reset, swReset, "swReset", "r", function(x) swReset = x end)
+  switchRow(L.avgSw, swAvg, "swAvg", "a", function(x) swAvg = x end)
 
   header(L.audio)
   intRow(L.avg, avgEvery, 0, 300, 10, 0, 5, "avgEvery", function(x) avgEvery = x end, "s")
@@ -781,6 +888,7 @@ local function init()
   setSim(system.pLoad("simOn", 0) == 1, system.getTimeCounter())   -- laedt auch die Sensoren --@sim
   --@flight loadSensors()
   swStart, swReset = system.pLoad("swStart"), system.pLoad("swReset")
+  swAvg     = system.pLoad("swAvg")
   avgEvery  = system.pLoad("avgEvery", 10)
   aEnl, aClimb, aStart = system.pLoad("aEnl", ""), system.pLoad("aClimb", ""), system.pLoad("aStart", "")
   aAlt      = system.pLoad("aAlt", "")
@@ -808,4 +916,4 @@ local function destroy()
 end
 
 return { init = init, loop = loop, destroy = destroy,
-         author = "JetiDeck (nach LeonAir RC)", version = "2.11.1", name = appName }
+         author = "JetiDeck (nach LeonAir RC)", version = "2.12.0", name = appName }

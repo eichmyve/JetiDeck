@@ -206,6 +206,30 @@ ist die Simulation aus, das Modul wird dann nicht geladen. Auf DC/DS-16/14 (50-k
 Lua-Umgebung) läuft XC-Flight nicht. Einsparmöglichkeiten: als gestripte .lc laden, nur eine Sprache
 behalten, Simulator-Anbindung in eine Testfassung auslagern.
 
+### 2.12.0: Ø-Geschwindigkeit per Schalter ansagen (2026-12-26)
+Neuer, freiwilliger Schalter „Ansage Ø Geschw. Schalter“: Ansage sofort beim Einschalten, danach alle avgEvery Sekunden,
+solange er EIN ist (0 = nur einmal). Nach dem Flugende einmal je Einschalten (eingefrorener Wert). Nicht zugewiesen: wie bisher.
+Geprüft am PC (Lua 5.3 mit nachgebauter Jeti-API), nicht im Emulator und nicht am Sender. Flug-.lc: 22652 B.
+
+### 2.11.3: Einflugzeit beginnt unter 400 m von selbst (2026-12-26)
+Startschalter ab 400 m: weiterhin Alarm „zu hoch“. Bleibt der Schalter EIN, wartet die App (Hinweis bleibt stehen) und
+beginnt die Einflugzeit, sobald die rohe Höhe unter der Höchsthöhe liegt. Vorher war Aus- und Wiedereinschalten nötig.
+Die 10 s liegen weiterhin ganz unter 400 m (Reglement 2.1). Schalter AUS oder Reset beendet das Warten.
+Geprüft am PC (Lua 5.3 mit nachgebauter Jeti-API), nicht im Emulator und nicht am Sender. Flug-.lc: 22261 B.
+
+### 2.11.2: Korrekturen aus der Codeprüfung (2026-12-24)
+- GPS: Sprünge über 120 m/s und Position 0/0 zählen nicht. Bleibt die Position 5 Punkte lang abseits, wird sie neuer
+  Bezugspunkt, der Sprung selbst zählt nicht. Position ohne gültigen Sensorwert gilt als Ausfall.
+- Motor: Zeitstufen, die erst nach Beginn des Motorsteigens erreicht wurden, verfallen (vorher zählte die Stufe,
+  wenn sie in die rund 10 s bis zur Erkennung fiel). Motor nach 30 min, aber Stufe unter 5 km: ungültig, Brille „X“.
+- W6 Landung (2.3): 60 s im Umkreis von 15 m und höchstens 2 m Höhenunterschied = Flugende, rückwirkend ab Beginn
+  des Stillstands. Gewertet („END“) ab 30 min und 5 km, sonst „X“. Braucht GPS und Höhensensor.
+- Höhensprung über 60 m/s (plus 20 m) zählt erst, wenn er 3 s anhält. Echtes Überschreiten von 750 m meldet weiter sofort.
+- GPS fehlt länger als 5 s: Hinweis und zwei tiefe Pieps (600 Hz). Kein GPS-Sensor gewählt: Hinweis.
+- `playBeep(n)` piepst laut Jeti-Doku n + 1 mal: alle Aufrufe um 1 verringert.
+- Motorerkennung sonst unverändert: Sensor sendet mit 5 bis 12 Hz (Angabe Yves), damit am PC nach 9 bis 11 s erkannt.
+Geprüft am PC (Lua 5.3 mit nachgebauter Jeti-API), nicht im Emulator und nicht am Sender. Flug-.lc: 22023 B.
+
 ### 2.11.1: Falscher Alarm „Steigen“ beim Startschalter (2026-12-23)
 Beim Startschalter wurde der tiefste Punkt auf die rohe Höhe gesetzt, R4 vergleicht aber die geglättete. Ab rund 0,6 m/s
 Sinken lag diese mehr als die Steig-Toleranz (0,3 m) darüber: sofort Alarm, Einflugzeit neu. Jetzt gilt für beide die

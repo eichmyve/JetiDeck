@@ -10,7 +10,7 @@
 
 <h2>Ablauf</h2>
 <ul>
-<li><b>Bereit:</b> Startschalter einschalten, solange das Modell unter der Höchsthöhe (400 m) ist.</li>
+<li><b>Bereit:</b> Startschalter einschalten, solange das Modell unter der Höchsthöhe (400 m) ist. Ist es höher, meldet die App «zu hoch». Bleibt der Schalter ein, beginnt die Einflugzeit unter 400 m von selbst.</li>
 <li><b>Einflugzeit (10 s):</b> mindestens 5 m über Grund, unter 400 m, ENL unter der Grenze (300 = 30 %)
 und ununterbrochenes Sinken. Die App vergleicht dazu jede Sekunde die Höhe mit der Höhe zwei Sekunden
 zuvor; wer nur anfangs sinkt und dann waagrecht fliegt, startet nicht. Ein Verstoß löst einen Alarm aus und die Einflugzeit beginnt neu.</li>
@@ -22,6 +22,8 @@ zuvor; wer nur anfangs sinkt und dann waagrecht fliegt, startet nicht. Ein Verst
 <ul>
 <li><b>über 700 m</b> (Vorwarnhöhe): Höhen-Alarm alle 5 s</li>
 <li><b>über 750 m:</b> UNGÜLTIG, Werte eingefroren</li>
+<li><b>Landung:</b> Liegt das Modell 60 s still, ist der Flug beendet. Zeit und Strecke gelten bis zum Beginn des Stillstands (ein langer Piep, Anzeige „Gelandet“).</li>
+<li><b>GPS fehlt länger als 5 s:</b> zwei tiefe Pieps und Hinweis in der Statuszeile</li>
 <li><b>Motor an vor 30 min</b> (ENL über Grenze und Steigen über 1 m/s länger als 8 s): UNGÜLTIG</li>
 <li><b>Motor an nach 30 min:</b> Wertung bis zur letzten erreichten Zeitstufe</li>
 <li><b>Strecke unter 5 km:</b> grau mit „&lt; 5 km“; bei 5 km drei Pieps</li>
@@ -30,8 +32,9 @@ zuvor; wer nur anfangs sinkt und dann waagrecht fliegt, startet nicht. Ein Verst
 <h2>Einstellungen</h2>
 <ul>
 <li><b>Sensoren:</b> ENL, Höhe (relativ zum Startplatz), GPS Breiten- und Längengrad</li>
-<li><b>Schalter:</b> Start, Reset</li>
-<li><b>Audio und Alarme:</b> Ansage Ø-Geschwindigkeit alle 10 s (0 = aus), Audiodateien für ENL-, Steig-,
+<li><b>Schalter:</b> Start, Reset, Ansage Ø-Geschwindigkeit (freiwillig). Ist dieser Schalter zugewiesen, kommt die Ansage
+beim Einschalten und danach alle 10 s, solange er ein ist. Ohne Schalter kommt sie automatisch.</li>
+<li><b>Audio und Alarme:</b> Ansage Ø-Geschwindigkeit alle 10 s (0 = aus, mit Schalter: nur einmal je Einschalten), Audiodateien für ENL-, Steig-,
 Höhen-Alarm und Start (ohne Datei: Ersatz-Pieps), Start-Countdown (Aus/Stimme/Beep)</li>
 <li><b>Startregeln:</b> Einflugzeit 10 s, Mindesthöhe 5 m, Höchsthöhe 400 m, ENL-Grenze 300,
 Mindest-Sinken 0,0 m, Steig-Toleranz 0,3 m</li>
