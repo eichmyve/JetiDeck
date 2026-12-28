@@ -12,6 +12,7 @@ analyse/xc-flight/video/
 
 # Sicherungen vom Sender - nur lokal
 analyse/ds12-backup/
+sender-backup/
 
 # Interne Hinweise fuer Claude, nur lokal
 /CLAUDE.md
